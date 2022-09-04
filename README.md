@@ -1,0 +1,1 @@
+The Farama Foundation is a nonprofit organization maintaining many of the most used open source reinforcement learning libraries in the world. For more information, please check out https://farama.org/projects
