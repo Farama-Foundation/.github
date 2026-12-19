@@ -1,0 +1,58 @@
+name: Refresh PR branches weekly
+on:
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+    inputs:
+      slot:
+        type: number
+        description: Weekly slot to preview (Monday 00 UTC = 0, Sunday 23 UTC = 167)
+        default: 0
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+concurrency:
+  group: weekly-pr-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.repository == 'Farama-Foundation/.github' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-slim
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test scheduling and update safeguards
+        run: python3 -m unittest discover -s .github/scripts -p test_refresh_prs.py
+      - name: Identify the scheduled hour before any runner queue delay
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          echo "RUN_CREATED=$created" >> "$GITHUB_ENV"
+      - name: Select the repository for this hour
+        id: plan
+        env:
+          PREVIEW_SLOT: ${{ inputs.slot }}
+        run: python3 .github/scripts/refresh_prs.py --plan
+      - name: Authenticate only for the selected repository
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        with:
+          client-id: Iv23liJfGWUoes5FL3tO
+          owner: Farama-Foundation
+          repositories: ${{ steps.plan.outputs.repo }}
+          permission-contents: ${{ github.event_name == 'schedule' && 'write' || 'read' }}
+          permission-pull-requests: ${{ github.event_name == 'schedule' && 'write' || 'read' }}
+      - name: Update one weekly group (manual runs only preview)
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          WEEKLY_SLOT: ${{ steps.plan.outputs.slot }}
+        run: python3 .github/scripts/refresh_prs.py
