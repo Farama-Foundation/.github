@@ -5,11 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: Report closed pins without removing them
+        description: Preview closed-pin cleanup and Python issues without making changes
         type: boolean
         default: true
 
 permissions:
+  contents: read
   id-token: write
 
 concurrency: farama-app-unpin-closed-issues
@@ -83,3 +84,19 @@ jobs:
             done <<< "$candidates"
           done
           exit "$failed"
+
+      - name: Check out the lifecycle script
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        id: source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Create and pin Python lifecycle issues
+        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.dry_run == false }}
+          # Only projects listed on farama.org/projects, a subset of REPOSITORIES.
+          PYTHON_PROJECTS: Gymnasium,PettingZoo,Minari,Gymnasium-Robotics,MAgent2,Metaworld,Minigrid,MOMAland,MO-Gymnasium,Shimmy,Arcade-Learning-Environment,HighwayEnv,MPE2,Stable-Retro,ViZDoom,Procgen2
+        run: python3 .github/scripts/python_issues.py
