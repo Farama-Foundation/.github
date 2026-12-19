@@ -1,0 +1,79 @@
+name: Unpin closed issues
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Report closed pins without removing them
+        type: boolean
+        default: true
+
+permissions:
+  issues: read
+
+concurrency: farama-unpin-closed-issues
+
+jobs:
+  cleanup:
+    if: github.repository == 'Farama-Foundation/.github' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check pinned issues across Farama projects
+        shell: bash
+        env:
+          GH_TOKEN: ${{ (inputs.dry_run != true && secrets.FARAMA_ISSUES_TOKEN) || github.token }}
+          APPLY: ${{ inputs.dry_run != true && secrets.FARAMA_ISSUES_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          repos=(
+            Gymnasium PettingZoo Minari Gymnasium-Robotics MAgent2 Metaworld
+            Minigrid MOMAland MO-Gymnasium Shimmy Arcade-Learning-Environment
+            HighwayEnv MPE2 Stable-Retro ViZDoom Procgen2 Celshast farama.org
+          )
+          if [[ "$APPLY" != true ]]; then
+            echo "::notice::Report only. To enable cleanup, set FARAMA_ISSUES_TOKEN and run without dry_run."
+          fi
+          pins='query($name:String!) {
+            repository(owner:"Farama-Foundation",name:$name) {
+              pinnedIssues(first:100) { nodes { issue { id number state } } }
+            }
+          }'
+          unpin='mutation($id:ID!) {
+            unpinIssue(input:{issueId:$id}) { issue { id } }
+          }'
+          closed_pins() {
+            gh api graphql -f query="$pins" -f name="$1" |
+              jq -r '.data.repository.pinnedIssues.nodes[] | .issue |
+                select(.state == "CLOSED") | [.id, .number] | @tsv'
+          }
+          failed=0
+          for repo in "${repos[@]}"; do
+            echo "Checking $repo"
+            if ! candidates=$(closed_pins "$repo"); then
+              echo "::error::Could not read $repo"
+              failed=1
+              continue
+            fi
+            while read -r id number; do
+              [[ -n "$id" ]] || continue
+              url="https://github.com/Farama-Foundation/$repo/issues/$number"
+              echo "Closed pin $url"
+              [[ "$APPLY" == true ]] || continue
+              if ! current=$(closed_pins "$repo"); then
+                echo "::error::Could not recheck $url"
+                failed=1
+                continue
+              fi
+              grep -Fxq "$id"$'\t'"$number" <<< "$current" || continue
+              if gh api graphql -f query="$unpin" -f id="$id" |
+                jq -e --arg id "$id" '.data.unpinIssue.issue.id == $id' >/dev/null; then
+                echo "Unpinned $url"
+              else
+                echo "::error::Could not unpin $url"
+                failed=1
+              fi
+            done <<< "$candidates"
+          done
+          exit "$failed"
