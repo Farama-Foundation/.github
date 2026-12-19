@@ -12,12 +12,12 @@ on:
 permissions:
   id-token: write
 
-concurrency: farama-unpin-closed-issues
+concurrency: farama-app-unpin-closed-issues
 
 jobs:
   cleanup:
     if: github.repository == 'Farama-Foundation/.github' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     env:
       REPOSITORIES: Gymnasium,PettingZoo,Minari,Gymnasium-Robotics,MAgent2,Metaworld,Minigrid,MOMAland,MO-Gymnasium,Shimmy,Arcade-Learning-Environment,HighwayEnv,MPE2,Stable-Retro,ViZDoom,Procgen2,Celshast,farama.org
