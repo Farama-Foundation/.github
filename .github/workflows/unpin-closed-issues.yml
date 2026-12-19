@@ -10,7 +10,7 @@ on:
         default: true
 
 permissions:
-  issues: read
+  id-token: write
 
 concurrency: farama-unpin-closed-issues
 
@@ -19,21 +19,27 @@ jobs:
     if: github.repository == 'Farama-Foundation/.github' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      REPOSITORIES: Gymnasium,PettingZoo,Minari,Gymnasium-Robotics,MAgent2,Metaworld,Minigrid,MOMAland,MO-Gymnasium,Shimmy,Arcade-Learning-Environment,HighwayEnv,MPE2,Stable-Retro,ViZDoom,Procgen2,Celshast,farama.org
     steps:
+      - name: Authenticate as Farama Closed Issue Cleanup via OIDC
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        with:
+          client-id: Iv23liGDSoK7olkoZlhB
+          owner: Farama-Foundation
+          repositories: ${{ env.REPOSITORIES }}
+          permission-issues: write
       - name: Check pinned issues across Farama projects
         shell: bash
         env:
-          GH_TOKEN: ${{ (inputs.dry_run != true && secrets.FARAMA_ISSUES_TOKEN) || github.token }}
-          APPLY: ${{ inputs.dry_run != true && secrets.FARAMA_ISSUES_TOKEN != '' }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.dry_run == false }}
         run: |
           set -euo pipefail
-          repos=(
-            Gymnasium PettingZoo Minari Gymnasium-Robotics MAgent2 Metaworld
-            Minigrid MOMAland MO-Gymnasium Shimmy Arcade-Learning-Environment
-            HighwayEnv MPE2 Stable-Retro ViZDoom Procgen2 Celshast farama.org
-          )
+          IFS=, read -ra repos <<< "$REPOSITORIES"
           if [[ "$APPLY" != true ]]; then
-            echo "::notice::Report only. To enable cleanup, set FARAMA_ISSUES_TOKEN and run without dry_run."
+            echo "::notice::Report only. No pins will be removed."
           fi
           pins='query($name:String!) {
             repository(owner:"Farama-Foundation",name:$name) {
