@@ -1,0 +1,78 @@
+name: Environment and wrapper version reminder
+
+on:
+  workflow_call:
+    inputs:
+      watch:
+        description: Regular expression matching environment and wrapper paths
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  inspect:
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.user.type == 'User'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      remind: ${{ steps.scan.outputs.remind }}
+    steps:
+      - name: Get the trusted Farama scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Farama-Foundation/.github
+          ref: fba34aa124b3c29053518e660e1a947a9b99f7c1
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Compare the merge base with the proposed changes
+        id: scan
+        shell: bash
+        env:
+          PR: ${{ github.event.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          WATCH: ${{ inputs.watch }}
+          SKIP: ${{ github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'no-version-bump-needed') }}
+        run: |
+          set -euo pipefail
+          if [[ "$SKIP" == true ]]; then
+            echo 'remind=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Only fetch Git objects from the public base repository. Never check
+          # out the PR, run its code, install its dependencies, or access secrets.
+          cd "$RUNNER_TEMP"
+          git init -q --bare review.git
+          cd review.git
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git fetch --quiet --no-tags --filter=blob:none origin "$BASE_SHA" "refs/pull/$PR/head"
+          python3 -I "$GITHUB_WORKSPACE/.github/scripts/environment_version.py"
+
+  comment:
+    needs: inspect
+    if: needs.inspect.outputs.remind == 'true' || needs.inspect.outputs.remind == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Get the trusted Farama scripts
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Farama-Foundation/.github
+          ref: fba34aa124b3c29053518e660e1a947a9b99f7c1
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Add or remove the version reminder
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REMIND: ${{ needs.inspect.outputs.remind }}
+        run: python3 -I .github/scripts/environment_comment.py
