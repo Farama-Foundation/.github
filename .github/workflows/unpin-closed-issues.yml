@@ -1,11 +1,11 @@
-name: Unpin closed issues
+name: Manage Farama issues
 on:
   schedule:
     - cron: '23 6 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
-        description: Preview closed-pin cleanup and Python issues without making changes
+        description: Preview unpinning closed issues and creating and pinning Python lifecycle issues
         type: boolean
         default: true
 
