@@ -51,6 +51,7 @@ jobs:
           repositories: ${{ steps.plan.outputs.repo }}
           permission-contents: ${{ github.event_name == 'schedule' && 'write' || 'read' }}
           permission-pull-requests: ${{ github.event_name == 'schedule' && 'write' || 'read' }}
+          permission-workflows: ${{ github.event_name == 'schedule' && 'write' || '' }}
       - name: Update one weekly group (manual runs only preview)
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
