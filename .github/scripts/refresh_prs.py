@@ -70,7 +70,8 @@ def remind_contributor(root, number, author):
     api(path, comment=(
         f"@{author} GitHub blocked the automatic update because it would change a workflow "
         "file on your fork. Please click **Update branch** on this PR. If the button "
-        "is unavailable, merge the base branch into your PR branch locally and push the result.\n\n"
+        "is unavailable, merge the base branch into your PR branch or rebase your PR branch "
+        "onto the base branch, then push your changes.\n\n"
         f"{REMINDER}"
     ))
 
