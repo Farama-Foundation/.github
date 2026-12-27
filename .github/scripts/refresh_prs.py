@@ -29,11 +29,14 @@ def scheduled_slot(created):
     return tick.weekday() * 24 + tick.hour
 
 
-def api(path, update_sha=None):
+def api(path, update_sha=None, *, comment=None):
     args = ["gh", "api", path]
     if update_sha:
         args.extend(["-X", "PUT", "-f", f"expected_head_sha={update_sha}"])
-    return json.loads(subprocess.check_output(args, text=True, timeout=45))
+    elif comment is not None:
+        args.extend(["-X", "POST", "-f", f"body={comment}"])
+    stderr = subprocess.PIPE if update_sha else None
+    return json.loads(subprocess.check_output(args, text=True, timeout=45, stderr=stderr))
 
 
 def candidates(repo, group):
@@ -47,6 +50,30 @@ def candidates(repo, group):
         if len(rows) < 100:
             return
         page += 1
+
+
+REMINDER = "<!-- farama-pr-refresh-workflow-reminder -->"
+
+
+def remind_contributor(root, number, author):
+    path = f"{root}/issues/{number}/comments"
+    page = 1
+    while True:
+        comments = api(f"{path}?per_page=100&page={page}")
+        if any(c["user"]["login"] == "farama-pr-refresh[bot]" and REMINDER in (c["body"] or "")
+               for c in comments):
+            return
+        if len(comments) < 100:
+            break
+        page += 1
+
+    api(path, comment=(
+        f"@{author} GitHub blocked the automatic update because it would change a workflow "
+        "file on your fork. Please click **Update branch** on this PR. If the button "
+        "is unavailable, merge the base branch into your PR branch or rebase your PR branch "
+        "onto the base branch, then push your changes.\n\n"
+        f"{REMINDER}"
+    ))
 
 
 def refresh(repo, number, apply):
@@ -65,7 +92,8 @@ def refresh(repo, number, apply):
     if not pr["mergeable"]:
         return "merge conflict"
     head, base = pr["head"], pr["base"]
-    if head["repo"]["id"] != base["repo"]["id"] and not pr["maintainer_can_modify"]:
+    fork = head["repo"]["id"] != base["repo"]["id"]
+    if fork and not pr["maintainer_can_modify"]:
         return "fork does not allow maintainer edits"
     # Check ancestry even when branch protections label the PR 'blocked'.
     comparison = api(f"{root}/compare/{base['sha']}...{head['sha']}?per_page=1")
@@ -74,7 +102,19 @@ def refresh(repo, number, apply):
     if not apply:
         return "would update"
     # GitHub checks the source SHA again and rejects conflicting updates.
-    api(f"{path}/update-branch", head["sha"])
+    try:
+        api(f"{path}/update-branch", head["sha"])
+    except subprocess.CalledProcessError as exc:
+        message = (exc.stderr or "").strip()
+        if (fork and message.startswith("gh: refusing to allow a GitHub App to create or update workflow `")
+                and message.endswith("` without `workflows` permission (HTTP 403)")):
+            print(f"::warning::{repo}#{number}: GitHub blocked a workflow change on the fork. "
+                  "The contributor may need to sync their fork.")
+            remind_contributor(root, number, pr["user"]["login"])
+            return "skipped due to fork workflow permissions"
+        if message:
+            print(message, file=sys.stderr)
+        raise
     return "update requested"
 
 
