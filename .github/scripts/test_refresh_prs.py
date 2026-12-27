@@ -1,3 +1,5 @@
+import json
+import subprocess
 import unittest
 from unittest.mock import call, patch
 
@@ -54,3 +56,25 @@ class RefreshTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             job.refresh("Minari", 20, True)
         self.assertEqual(api.call_count, 4)
+
+    @patch("refresh_prs.subprocess.check_output")
+    def test_fork_workflow_permission(self, output):
+        refusal = ("gh: refusing to allow a GitHub App to create or update workflow "
+                   "`.github/workflows/build.yml` without `workflows` permission (HTTP 403)\n")
+        for fork, message in [(True, refusal), (False, refusal),
+                              (True, "gh: Forbidden (HTTP 403)"),
+                              (True, refusal.replace("403", "422"))]:
+            with self.subTest(fork=fork, message=message), patch("builtins.print") as log:
+                output.side_effect = [
+                    json.dumps(pull(fork=fork, editable=True)),
+                    '{"behind_by": 1}',
+                    subprocess.CalledProcessError(1, ["gh"], stderr=message),
+                ]
+                if fork and message == refusal:
+                    result = job.refresh("Minari", 12, True)
+                    self.assertIn("skipped", result)
+                    self.assertIn("::warning::Minari#12", log.call_args.args[0])
+                else:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        job.refresh("Minari", 12, True)
+                self.assertEqual(output.call_args.kwargs["stderr"], subprocess.PIPE)
