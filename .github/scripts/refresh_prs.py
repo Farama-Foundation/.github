@@ -33,7 +33,8 @@ def api(path, update_sha=None):
     args = ["gh", "api", path]
     if update_sha:
         args.extend(["-X", "PUT", "-f", f"expected_head_sha={update_sha}"])
-    return json.loads(subprocess.check_output(args, text=True, timeout=45))
+    stderr = subprocess.PIPE if update_sha else None
+    return json.loads(subprocess.check_output(args, text=True, timeout=45, stderr=stderr))
 
 
 def candidates(repo, group):
@@ -65,7 +66,8 @@ def refresh(repo, number, apply):
     if not pr["mergeable"]:
         return "merge conflict"
     head, base = pr["head"], pr["base"]
-    if head["repo"]["id"] != base["repo"]["id"] and not pr["maintainer_can_modify"]:
+    fork = head["repo"]["id"] != base["repo"]["id"]
+    if fork and not pr["maintainer_can_modify"]:
         return "fork does not allow maintainer edits"
     # Check ancestry even when branch protections label the PR 'blocked'.
     comparison = api(f"{root}/compare/{base['sha']}...{head['sha']}?per_page=1")
@@ -74,7 +76,18 @@ def refresh(repo, number, apply):
     if not apply:
         return "would update"
     # GitHub checks the source SHA again and rejects conflicting updates.
-    api(f"{path}/update-branch", head["sha"])
+    try:
+        api(f"{path}/update-branch", head["sha"])
+    except subprocess.CalledProcessError as exc:
+        message = (exc.stderr or "").strip()
+        if (fork and message.startswith("gh: refusing to allow a GitHub App to create or update workflow `")
+                and message.endswith("` without `workflows` permission (HTTP 403)")):
+            print(f"::warning::{repo}#{number}: GitHub blocked a workflow change on the fork. "
+                  "The contributor may need to sync their fork.")
+            return "skipped due to fork workflow permissions"
+        if message:
+            print(message, file=sys.stderr)
+        raise
     return "update requested"
 
 
