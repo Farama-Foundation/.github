@@ -29,10 +29,12 @@ def scheduled_slot(created):
     return tick.weekday() * 24 + tick.hour
 
 
-def api(path, update_sha=None):
+def api(path, update_sha=None, *, comment=None):
     args = ["gh", "api", path]
     if update_sha:
         args.extend(["-X", "PUT", "-f", f"expected_head_sha={update_sha}"])
+    elif comment is not None:
+        args.extend(["-X", "POST", "-f", f"body={comment}"])
     stderr = subprocess.PIPE if update_sha else None
     return json.loads(subprocess.check_output(args, text=True, timeout=45, stderr=stderr))
 
@@ -48,6 +50,29 @@ def candidates(repo, group):
         if len(rows) < 100:
             return
         page += 1
+
+
+REMINDER = "<!-- farama-pr-refresh-workflow-reminder -->"
+
+
+def remind_contributor(root, number, author):
+    path = f"{root}/issues/{number}/comments"
+    page = 1
+    while True:
+        comments = api(f"{path}?per_page=100&page={page}")
+        if any(c["user"]["login"] == "farama-pr-refresh[bot]" and REMINDER in (c["body"] or "")
+               for c in comments):
+            return
+        if len(comments) < 100:
+            break
+        page += 1
+
+    api(path, comment=(
+        f"@{author} GitHub blocked the automatic update because it would change a workflow "
+        "file on your fork. Please merge the latest changes from the base branch into "
+        "your PR branch and push the result.\n\n"
+        f"{REMINDER}"
+    ))
 
 
 def refresh(repo, number, apply):
@@ -84,6 +109,7 @@ def refresh(repo, number, apply):
                 and message.endswith("` without `workflows` permission (HTTP 403)")):
             print(f"::warning::{repo}#{number}: GitHub blocked a workflow change on the fork. "
                   "The contributor may need to sync their fork.")
+            remind_contributor(root, number, pr["user"]["login"])
             return "skipped due to fork workflow permissions"
         if message:
             print(message, file=sys.stderr)
