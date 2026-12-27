@@ -7,7 +7,7 @@ import refresh_prs as job
 
 
 def pull(mergeable=True, fork=False, editable=False):
-    return {"state": "open", "mergeable": mergeable, "maintainer_can_modify": editable,
+    return {"state": "open", "user": {"login": "contributor"}, "mergeable": mergeable, "maintainer_can_modify": editable,
             "base": {"sha": "base", "repo": {"id": 1}},
             "head": {"sha": "head", "repo": {"id": 2 if fork else 1}}}
 
@@ -58,13 +58,15 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(api.call_count, 4)
 
     @patch("refresh_prs.subprocess.check_output")
-    def test_fork_workflow_permission(self, output):
+    @patch("refresh_prs.remind_contributor")
+    def test_fork_workflow_permission(self, remind, output):
         refusal = ("gh: refusing to allow a GitHub App to create or update workflow "
                    "`.github/workflows/build.yml` without `workflows` permission (HTTP 403)\n")
         for fork, message in [(True, refusal), (False, refusal),
                               (True, "gh: Forbidden (HTTP 403)"),
                               (True, refusal.replace("403", "422"))]:
             with self.subTest(fork=fork, message=message), patch("builtins.print") as log:
+                remind.reset_mock()
                 output.side_effect = [
                     json.dumps(pull(fork=fork, editable=True)),
                     '{"behind_by": 1}',
@@ -72,9 +74,31 @@ class RefreshTests(unittest.TestCase):
                 ]
                 if fork and message == refusal:
                     result = job.refresh("Minari", 12, True)
+                    remind.assert_called_once_with("repos/Farama-Foundation/Minari", 12, "contributor")
                     self.assertIn("skipped", result)
                     self.assertIn("::warning::Minari#12", log.call_args.args[0])
                 else:
                     with self.assertRaises(subprocess.CalledProcessError):
                         job.refresh("Minari", 12, True)
+                    remind.assert_not_called()
                 self.assertEqual(output.call_args.kwargs["stderr"], subprocess.PIPE)
+
+    @patch("refresh_prs.api")
+    def test_reminder_once_across_pages(self, api):
+        root = "repos/Farama-Foundation/Minari"
+        path = f"{root}/issues/12/comments"
+        bot = {"login": "farama-pr-refresh[bot]"}
+        first = [{"user": {"login": "someone"}, "body": job.REMINDER},
+                 {"user": bot, "body": "Other reminder"}] * 50
+        api.side_effect = [first, [], {}]
+        job.remind_contributor(root, 12, "contributor")
+        body = api.call_args.kwargs["comment"]
+        self.assertIn("@contributor", body)
+        self.assertIn(job.REMINDER, body)
+        reads = [call(f"{path}?per_page=100&page={page}") for page in (1, 2)]
+        self.assertEqual(api.call_args_list, reads + [call(path, comment=body)])
+
+        api.reset_mock()
+        api.side_effect = [first, [{"user": bot, "body": body}]]
+        job.remind_contributor(root, 12, "contributor")
+        self.assertEqual(api.call_args_list, reads)
